@@ -1,5 +1,15 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.8
+
+### Changes
+
+- **The house learns to pass things along (macOS)**: One may now hand a picture or a manuscript directly to the operating system's share menu (AirDrop, Mail, Messages, Notes and the rest of that obliging company) rather than downloading the thing and carrying it across the room oneself. The preload offers `window.quilltap.share(payload)` on macOS alone, and its mere presence is how the page learns the service is to be had; on Windows and Linux the method is simply absent, and nobody is embarrassed. A payload may carry text, an http(s) link, up to ten files (each either an address on the app's own origin or bytes made in the page) and an anchor in CSS pixels. The shell fetches each address with the main window's own session, pours it straight onto the disk under `<temp>/quilltap-share/<uuid>/` beneath a properly laundered name (the payload's; failing that, the `Content-Disposition` header's; failing that, the last segment of the address, with an extension supplied from `Content-Type` when one is wanting), and opens the share menu at the anchor, scaled by the zoom factor, or at the mouse cursor when no anchor is given. Requests from anywhere but the main window, empty payloads, addresses on somebody else's origin and links that are not http(s) are shown the door. The temporary folder is swept at start and at quit, and parcels more than an hour old are cleared away before each new one is wrapped.
+
+- **Share… on any picture in the house**: A right-click on an image on macOS now offers **Share…** after the editing actions. Pictures from the app's own origin are fetched and shared as files; a `data:` picture goes out as a PNG named `image.png`; a picture from elsewhere on the web goes as a link; and a `blob:` picture, being quite out of the shell's reach, gets no entry at all.
+
+- **`NATIVE_SHARE` joins the list of accomplishments**: The flag is advertised in `QUILLTAP_SHELL_CAPABILITIES` on macOS only. Nothing on the server consults it to decide anything; it is there for the record, and for whoever must one day answer a support letter.
+
 ## 4.2.7
 
 ### Changes

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { SplashUpdate, DirectoryInfo } from './types';
+import { SplashUpdate, DirectoryInfo, SharePayload, ShareResult } from './types';
 
 /**
  * The page's current navigation handler. Only one is kept: a new registration
@@ -91,6 +91,15 @@ contextBridge.exposeInMainWorld('quilltap', {
   /** Copy an image (as a data URL) to the system clipboard */
   copyImageToClipboard: (dataUrl: string): Promise<boolean> =>
     ipcRenderer.invoke('app:copy-image-to-clipboard', dataUrl),
+
+  // --- Native share (macOS only: present only where it works) ---
+  ...(process.platform === 'darwin'
+    ? {
+        /** Show the system share menu for text, a link and/or files */
+        share: (payload: SharePayload): Promise<ShareResult> =>
+          ipcRenderer.invoke('app:share', payload),
+      }
+    : {}),
 
   // --- Workspace ---
   /** Explicitly apply quarantine markers to a workspace file */

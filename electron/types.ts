@@ -144,3 +144,30 @@ export interface NavigationListing {
 
 /** The listing versions this shell can build menus from. */
 export const KNOWN_NAVIGATION_VERSIONS = [1] as const;
+
+/** One file in a share payload; exactly one of `url` or `data` is set */
+export interface ShareFile {
+  /** The name to share the file under; read from the response when absent */
+  filename?: string;
+  /** A URL on the app's own origin, relative or absolute */
+  url?: string;
+  /** Bytes made in the page */
+  data?: ArrayBuffer;
+}
+
+/** What the page sends to `window.quilltap.share` */
+export interface SharePayload {
+  title?: string;
+  text?: string;
+  /** An external http(s) link to share as a link */
+  url?: string;
+  files?: ShareFile[];
+  /** CSS pixels from the top-left of the page's viewport */
+  anchor?: { x: number; y: number };
+}
+
+/** The answer to a share request */
+export interface ShareResult {
+  ok: boolean;
+  error?: string;
+}

@@ -116,13 +116,13 @@ The script reads the version from `package.json`, creates an annotated git tag, 
 
 ## Architecture
 
-The Launcher passes two environment variables to the server in all launch modes: `QUILLTAP_SHELL` (the Launcher version string) and `QUILLTAP_SHELL_CAPABILITIES` (a comma-delimited set of capability flags, currently empty, awaiting future flags like `OPENS_FS_PATH` and `DOWNLOADS_FILE`).
+The Launcher passes two environment variables to the server in all launch modes: `QUILLTAP_SHELL` (the Launcher version string) and `QUILLTAP_SHELL_CAPABILITIES` (a comma-delimited set of capability flags: `SPELLCHECK_DICTIONARY`, `NATIVE_NAV_MENU`, and, on macOS only, `NATIVE_SHARE`).
 
 In Direct mode, the Launcher downloads standalone server tarballs from GitHub Releases, unpacks them into a local cache, installs the platform's prebuilt native modules (`better-sqlite3`, `sharp`, `@napi-rs/canvas`), and spawns the Next.js standalone server as a child process. Server stdout/stderr is written to `embedded-server.log` in the data directory's logs folder.
 
 Health checking polls the server's health endpoint with an abort callback for fatal errors — version guard blocks, migration failures, module-not-found — so the startup sequence fails fast instead of polling for two minutes against an unrecoverable state.
 
-In Docker mode, the Launcher manages container lifecycle through the Docker CLI, passing the selected server version tag and data directory mount. In Remote mode it manages nothing at all — it health-checks the configured URL and points the window at it. The shell bridge API (`window.quilltap`) exposes IPC methods for the splash screen renderer: directory management, runtime mode selection, version selection, retry, quit, and — as of 4.0.8 — copying generated images to the system clipboard.
+In Docker mode, the Launcher manages container lifecycle through the Docker CLI, passing the selected server version tag and data directory mount. In Remote mode it manages nothing at all — it health-checks the configured URL and points the window at it. The shell bridge API (`window.quilltap`) exposes IPC methods for the splash screen renderer: directory management, runtime mode selection, version selection, retry, quit, and — as of 4.0.8 — copying generated images to the system clipboard, and — as of 4.2.8, on macOS only — `share`, which opens the system share menu for text, a link and files (the shell downloads same-origin file URLs to a temporary folder first). Right-clicking any image on macOS also offers **Share…**.
 
 ## What This Is Not
 

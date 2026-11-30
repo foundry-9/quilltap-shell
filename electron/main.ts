@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, screen, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, screen, session, ShareMenu, shell } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -18,7 +18,7 @@ import { DockerManager } from './docker-manager';
 import { EmbeddedManager } from './embedded-manager';
 import { StandaloneDownloadManager } from './standalone-download-manager';
 import { HealthChecker } from './health-checker';
-import { SplashUpdate, DirectoryInfo, DirectorySizeInfo, RuntimeMode, WindowBounds, VersionOption, NavigationListing, NavigationListingItem } from './types';
+import { SplashUpdate, DirectoryInfo, DirectorySizeInfo, RuntimeMode, WindowBounds, VersionOption, NavigationListing, NavigationListingItem, ShareResult } from './types';
 import { buildNavigationMenus, fetchNavigationListing } from './navigation-menu';
 import { AppSettings, loadSettings, saveSettings, saveWindowBounds, getWindowBounds, defaultNameForPath } from './settings';
 import { getSizesForDir } from './disk-utils';
@@ -27,6 +27,7 @@ import { initStartupLog, logStartup, closeStartupLog } from './startup-log';
 import { WorkspaceWatcher } from './workspace-watcher';
 import { ShellUpdater } from './shell-updater';
 import * as spellcheck from './spellcheck-manager';
+import * as share from './share-manager';
 import { compareVersions } from './version-compare';
 
 app.name = 'Quilltap';
@@ -603,6 +604,73 @@ function persistWindowBounds(win: BrowserWindow): void {
   }
 }
 
+/**
+ * Prepare a share's files and show the system share menu (macOS). Without an
+ * anchor the menu opens at the mouse cursor; with one, `x` and `y` are in the
+ * window's own units (the page's CSS pixels scaled by the zoom factor).
+ */
+async function showShareMenu(
+  win: BrowserWindow,
+  payload: unknown,
+  position?: { x: number; y: number },
+): Promise<ShareResult> {
+  if (process.platform !== 'darwin') return { ok: false, error: 'unsupported-platform' };
+  const tempRoot = app.getPath('temp');
+  let prepared: Awaited<ReturnType<typeof share.prepareShare>> | null = null;
+  try {
+    share.sweepStaleShares(tempRoot);
+    prepared = await share.prepareShare(payload, {
+      baseUrl: serverBaseUrl(),
+      fetchFn: (url) => win.webContents.session.fetch(url),
+      tempRoot,
+    });
+    if (win.isDestroyed()) {
+      share.removeShareDir(prepared.dir);
+      return { ok: false, error: 'window-closed' };
+    }
+    let at = position;
+    if (!at && prepared.anchor) {
+      const zoom = win.webContents.getZoomFactor();
+      at = { x: Math.round(prepared.anchor.x * zoom), y: Math.round(prepared.anchor.y * zoom) };
+    }
+    const popupOptions: Electron.PopupOptions = { window: win };
+    if (at) {
+      popupOptions.x = at.x;
+      popupOptions.y = at.y;
+    }
+    new ShareMenu(prepared.item).popup(popupOptions);
+    console.log(`[Main] Share menu shown (${prepared.item.filePaths?.length ?? 0} file(s))`);
+    return { ok: true };
+  } catch (err) {
+    if (prepared) share.removeShareDir(prepared.dir);
+    const reason = err instanceof share.ShareError ? err.message : 'share-failed';
+    console.warn(`[Main] Share failed (${reason}):`, err);
+    return { ok: false, error: reason };
+  }
+}
+
+/** Share the image under a right-click (contract §5) */
+async function shareImageFromContextMenu(
+  win: BrowserWindow,
+  source: share.ImageSource,
+  x: number,
+  y: number,
+): Promise<void> {
+  const position = { x, y };
+  if (source.kind === 'file') {
+    await showShareMenu(win, { files: [{ url: source.url }] }, position);
+  } else if (source.kind === 'link') {
+    await showShareMenu(win, { url: source.url }, position);
+  } else if (source.kind === 'data') {
+    const png = nativeImage.createFromDataURL(source.dataUrl).toPNG();
+    if (png.length === 0) {
+      console.warn('[Main] Share skipped: image data URL could not be decoded to PNG');
+      return;
+    }
+    await showShareMenu(win, { files: [{ filename: 'image.png', data: png }] }, position);
+  }
+}
+
 /** Create the main application window */
 function createMainWindow(urlPath?: string): BrowserWindow {
   // Restore saved bounds for this data directory, or fall back to defaults
@@ -663,6 +731,18 @@ function createMainWindow(urlPath?: string): BrowserWindow {
       template.push({ role: 'selectAll' });
     } else if (params.selectionText) {
       template.push({ role: 'copy' });
+    }
+
+    // Share… on images (macOS): the click prepares the file, then opens the share menu
+    if (process.platform === 'darwin' && params.mediaType === 'image') {
+      const source = share.classifyImageSource(params.srcURL, serverBaseUrl());
+      if (source.kind !== 'none') {
+        if (template.length > 0) template.push({ type: 'separator' });
+        template.push({
+          label: 'Share…',
+          click: () => { void shareImageFromContextMenu(win, source, params.x, params.y); },
+        });
+      }
     }
 
     if (isDev) {
@@ -1362,6 +1442,9 @@ async function embeddedStartupSequence(dataDir: string): Promise<void> {
 app.whenReady().then(async () => {
   appSettings = loadSettings();
 
+  // Share files from an earlier run are no longer wanted
+  share.sweepShareFolder(app.getPath('temp'));
+
   // If crash guard triggered safe mode, ensure autoStart is off so user gets
   // the directory chooser and can pick a different (working) data directory
   if (isInSafeMode()) {
@@ -1681,6 +1764,15 @@ ipcMain.handle('app:download-url', async (_event, url: string) => {
   mainWindow.webContents.downloadURL(fullUrl);
 });
 
+// Show the system share menu (macOS) for the page's text, link and files
+ipcMain.handle('app:share', async (event, payload: unknown): Promise<ShareResult> => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    console.warn('[Main] Share refused: request did not come from the main window');
+    return { ok: false, error: 'not-main-window' };
+  }
+  return showShareMenu(mainWindow, payload);
+});
+
 ipcMain.handle('app:copy-image-to-clipboard', async (_event, dataUrl: string) => {
   // Re-encode through nativeImage so any data-URL image type reaches the
   // clipboard as PNG, the one image format every platform accepts.
@@ -1761,6 +1853,11 @@ function createShutdownWindow(): BrowserWindow {
   win.once('ready-to-show', () => win.show());
   return win;
 }
+
+// Remove shared files left in the temp folder
+app.on('will-quit', () => {
+  share.sweepShareFolder(app.getPath('temp'));
+});
 
 // Graceful shutdown: stop the Docker container or embedded server before quitting
 app.on('before-quit', async (event) => {

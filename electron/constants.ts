@@ -107,9 +107,17 @@ export const APP_VERSION = (() => {
 })();
 
 /**
- * Comma-delimited capability flags advertised to the Quilltap server via the
- * QUILLTAP_SHELL_CAPABILITIES environment variable.  Add new flags here when
- * the shell gains functionality the server needs to know about (e.g.
- * "OPENS_FS_PATH", "DOWNLOADS_FILE").
+ * Capability flags advertised to the Quilltap server. Add new flags here when
+ * the shell gains functionality the server needs to know about.
  */
-export const SHELL_CAPABILITIES = 'SPELLCHECK_DICTIONARY,NATIVE_NAV_MENU';
+const CAPABILITY_FLAGS = [
+  'SPELLCHECK_DICTIONARY',
+  'NATIVE_NAV_MENU',
+  ...(process.platform === 'darwin' ? ['NATIVE_SHARE'] : []),
+];
+
+/**
+ * Comma-delimited capability flags advertised to the Quilltap server via the
+ * QUILLTAP_SHELL_CAPABILITIES environment variable.
+ */
+export const SHELL_CAPABILITIES = CAPABILITY_FLAGS.join(',');

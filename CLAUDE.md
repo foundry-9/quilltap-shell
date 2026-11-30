@@ -44,7 +44,7 @@ This repository is for the Electron shell that runs the Quilltap server, whose s
 The shell advertises itself to the Quilltap server via two environment variables that must be passed through in **every** launch mode that spawns a server (embedded, Docker `-e`):
 
 - **`QUILLTAP_SHELL`** — the shell's version string (from `APP_VERSION` / `package.json`).
-- **`QUILLTAP_SHELL_CAPABILITIES`** — comma-delimited capability flags (e.g. `OPENS_FS_PATH,DOWNLOADS_FILE`). The canonical value lives in `SHELL_CAPABILITIES` in `electron/constants.ts`. **When adding a new capability that the server needs to know about, add the flag there and ensure it flows through both launch modes.** (Remote mode cannot advertise capabilities — the server was started by someone else and inherits nothing from the shell.)
+- **`QUILLTAP_SHELL_CAPABILITIES`** — comma-delimited capability flags (currently `SPELLCHECK_DICTIONARY`, `NATIVE_NAV_MENU`, and, on macOS only, `NATIVE_SHARE`). The canonical value lives in `SHELL_CAPABILITIES` in `electron/constants.ts`. **When adding a new capability that the server needs to know about, add the flag there and ensure it flows through both launch modes.** (Remote mode cannot advertise capabilities — the server was started by someone else and inherits nothing from the shell.)
 
 ### Spelling **IMPORTANT**
 
