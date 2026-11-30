@@ -12,18 +12,13 @@ files:
   - dist-electron/**/*
   - electron/splash/**/*
   - package.json
-  # Native modules: prebuilt N-API binaries selected for the target platform by
-  # scripts/select-native-modules.ts. Copied into the downloaded standalone
-  # server's node_modules at runtime.
-  - node_modules/better-sqlite3/**/*
-  - node_modules/sharp/**/*
-  - node_modules/@img/**/*
-  - node_modules/tar/**/*
-  - node_modules/minipass/**/*
-  - node_modules/minizlib/**/*
-  - node_modules/mkdirp/**/*
-  - node_modules/yallist/**/*
-  - node_modules/yauzl/**/*
+  # node_modules needs no entries here: electron-builder packages every
+  # production dependency on its own, and reads only "!" exclusions from this
+  # list when choosing what to ship from node_modules. The native modules among
+  # them (better-sqlite3, sharp with @img/*, @napi-rs/canvas) are the prebuilt
+  # N-API binaries selected for the target platform by
+  # scripts/select-native-modules.ts, and are copied into the downloaded
+  # standalone server's node_modules at runtime.
   # Exclude everything else from the project
   - "!electron/*.ts"
 # Native modules are prebuilt N-API binaries selected for the target platform

@@ -1,5 +1,19 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.9
+
+### Changes
+
+- **The canvas catches up with the household**: `@napi-rs/canvas` rises from 1.1.1 to 1.2.1. The server's npx manifest had already moved on to `^1.2.1`, and since the shell's copy is the one actually installed beneath every embedded server, the alignment guard had quite rightly been refusing to let any build leave the house until the two agreed. They now do. The new version brings `@font-face` descriptors for registered fonts, PNG compression options, and Skia `chrome/m158`.
+
+- **sharp, freshly stropped**: `sharp` moves from 0.35.5 to 0.35.6, carrying libvips 8.18.8. The release is a tidy parcel of repairs: several memory leaks plugged (animated images, gain maps, ICC profiles on the error path), a guard against corruption when an ICC profile is retained, and the correct channel count reported for CMYK JPEGs. It still sits within the server's declared `^0.35.5`, and its `exports` map is unchanged, so the injection into the server's `node_modules` proceeds exactly as before.
+
+- **Electron 45.5.0**: A minor release on the same Chromium line (now 156.0.8078.109), with a handful of renderer-crash and dialog fixes. Electron 45 no longer fetches its binary in an install script; it does so the first time anything asks for it, so the first `npm run electron:dev` after an install pauses briefly to collect the thing.
+
+- **tar 8, admitted after a thorough frisking**: `tar` moves from 7.5.23 to 8.0.4, a wholesale rewrite of the library that unpacks every server release the shell downloads, and so it was not let past the door on its word alone. Both the 4.14.1 release and 4.15.0-dev.154 were unpacked with 7, with 8 and with the system's own bsdtar, and the three results agreed on every path, type, permission, size and SHA-256, the 688 names too long for a plain tar header included; 7 and 8 also restore the archive's timestamps on precisely the same entries. A truncated download and a corrupted one are each still refused with a zlib error, so the retry loop goes on doing its duty. Finally, a packaged build unpacked a release through its own `import('tar')` from inside `app.asar`, with the same result to the last byte. The shell's one call, `tar.x({ file, cwd })`, needed no change, and unpacking is roughly a third quicker. Version 8 carries no dependencies of its own, so `minipass`, `minizlib`, `chownr`, `yallist` and `@isaacs/fs-minipass` no longer travel in the app.
+
+- **The packing list stops pretending**: `electron-builder.yml` named a set of `node_modules` folders under `files:` as though they decided what shipped. They never did: electron-builder packages every production dependency by itself and reads only the `!` exclusions from that list when it comes to `node_modules` (which is why `chownr` always shipped unlisted and `mkdirp` never shipped despite its listing). The entries are gone, replaced by a comment that says how things actually stand.
+
 ## 4.2.8
 
 ### Changes
