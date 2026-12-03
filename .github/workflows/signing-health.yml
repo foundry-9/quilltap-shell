@@ -1,0 +1,56 @@
+name: Signing Health
+
+# Asks, without building anything, whether a macOS release cut right now would
+# come out signed and notarized: is the Developer ID certificate valid and not
+# about to expire, and does Apple's notary service accept our API key (which
+# is also where an expired Apple Developer agreement surfaces).
+#
+# The release workflow deliberately falls back to an unsigned build rather
+# than failing, so this is the thing that goes red — and sends the failure
+# e-mail — when signing breaks. Run it by hand after fixing credentials to
+# confirm the fix without cutting a release.
+
+on:
+  schedule:
+    # Mondays, 14:00 UTC.
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-mac-signing:
+    name: Check macOS signing
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Import signing certificate
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: npx tsx scripts/release/import-signing-cert.ts
+
+      - name: Write Apple API key to file
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: npx tsx scripts/release/write-apple-api-key.ts
+
+      - name: Check signing and notarization credentials
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_KEY_ISSUER: ${{ secrets.APPLE_API_KEY_ISSUER }}
+        run: npx tsx scripts/release/check-apple-signing.ts
+
+      - name: Clean up keychain and API key
+        if: always()
+        run: npx tsx scripts/release/cleanup-keychain.ts

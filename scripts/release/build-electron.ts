@@ -33,6 +33,8 @@ import { spawnSync } from 'child_process';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { extname, join } from 'path';
 
+import { warn } from './_lib';
+
 type Platform = 'mac' | 'win' | 'linux';
 
 const PROJECT_ROOT = join(__dirname, '..', '..');
@@ -160,10 +162,10 @@ if (signingAvailable) {
     console.log(`Signed ${platform} build succeeded.`);
     process.exit(0);
   }
-  console.warn(`Signed ${platform} build failed — retrying without signing.`);
+  warn(`Signed ${platform} build failed, so this release ships UNSIGNED installers for ${platform}. The cause is in the electron-builder output above.`);
   cleanOutDir();
 } else if (signingExpected) {
-  console.warn(`Signing credentials not provided for ${platform}; building unsigned.`);
+  warn(`Signing credentials not provided for ${platform}, so this release ships UNSIGNED installers.`);
 }
 
 if (runElectronBuilder(false) !== 0) {

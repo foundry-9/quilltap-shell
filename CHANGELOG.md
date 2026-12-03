@@ -1,5 +1,15 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.10
+
+### Changes
+
+- **The release pipeline learns to say what ails it (macOS)**: Every macOS build since 4.1.8 has gone out ad-hoc signed and named `-unsigned`, and the workflow reported each one a success without so much as a cough. The certificate was never at fault; Apple's notary service had been declining every submission with a 403 because a developer agreement wanted signing, and the build, being of an accommodating disposition, fell back to the unsigned path and kept the matter to itself. A new script, `scripts/release/check-apple-signing.ts`, now puts the question directly, in a few seconds and without building anything: is the Developer ID certificate present, trusted and unexpired (with a warning when it has fewer than 45 days to run), and does the notary service accept the API key? Each refusal is reported with its cause (an agreement to accept, a key to replace, a certificate to renew) and the address at which to set it right, as an annotation on the run and a table in the job summary.
+
+- **A weekly constitutional for the credentials**: The new **Signing Health** workflow runs that check every Monday and whenever asked (`gh workflow run signing-health.yml`), and it fails when the check does, so that the news arrives by the usual post rather than seven months later by accident. It is also the way to confirm a repair without cutting a release. The release workflow runs the same check before packaging, there in an advisory capacity only: a release still goes out unsigned rather than not at all, but it now raises a warning saying so.
+
+- **The keychain password keeps to itself**: The release build's temporary keychain was created with a random password which was then exported to every later step and printed in the public log. The keychain is deleted at the end of the job, so nothing came of it, but nothing needed the password either, and it is no longer exported or printed.
+
 ## 4.2.9
 
 ### Changes

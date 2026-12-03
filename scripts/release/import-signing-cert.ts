@@ -12,8 +12,10 @@
  *   CSC_LINK          base64-encoded .p12 certificate bundle
  *   CSC_KEY_PASSWORD  password protecting the .p12
  *
- * On success, sets KEYCHAIN_PATH and KEYCHAIN_PASSWORD in $GITHUB_ENV
- * (or just prints them locally). The cleanup-keychain.ts script reverses this.
+ * On success, sets KEYCHAIN_PATH in $GITHUB_ENV (or just prints it locally).
+ * The keychain's random password is never exported or logged: the keychain
+ * stays unlocked for the life of the job, and nothing later needs it. The
+ * cleanup-keychain.ts script reverses this.
  *
  * Usage:
  *   CSC_LINK=... CSC_KEY_PASSWORD=... npx tsx scripts/release/import-signing-cert.ts
@@ -84,7 +86,6 @@ try {
   execFileSync('security', ['unlock-keychain', '-p', keychainPassword, keychainPath], { stdio: 'inherit' });
 
   setEnv('KEYCHAIN_PATH', keychainPath);
-  setEnv('KEYCHAIN_PASSWORD', keychainPassword);
 
   console.log('Signing certificate imported successfully.');
 } finally {

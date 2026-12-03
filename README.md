@@ -106,6 +106,12 @@ All build scripts run `electron:select-native` before packaging. It installs the
 
 The GitHub Actions workflow (`.github/workflows/release.yml`) triggers on semver tag pushes. It builds and signs the Launcher for all three platforms — macOS with code signing and Apple notarization, Windows with Azure Trusted Signing, Linux with standard packaging — and creates a GitHub Release with installers and auto-update metadata files (`latest-mac.yml`, `latest.yml`, `latest-linux.yml`).
 
+The macOS build never fails for want of a signature. If signing or notarization is refused, the workflow falls back to an ad-hoc signed build, names the installers `-unsigned`, and raises a warning on the run. To learn of such trouble before a release rather than after it, the **Signing Health** workflow (`.github/workflows/signing-health.yml`) runs `scripts/release/check-apple-signing.ts` every Monday and on demand. It builds nothing; it confirms that the Developer ID certificate is valid and not within 45 days of expiry, and that Apple's notary service accepts the API key, and it fails with instructions when either is not so. After mending credentials or accepting a new Apple agreement, run it by hand to confirm the repair:
+
+```bash
+gh workflow run signing-health.yml
+```
+
 To cut a release:
 
 ```bash
