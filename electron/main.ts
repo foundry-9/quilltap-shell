@@ -24,6 +24,8 @@ import { AppSettings, loadSettings, saveSettings, saveWindowBounds, getWindowBou
 import { getSizesForDir } from './disk-utils';
 import { runCrashGuard, markStartupSuccess, isInSafeMode } from './crash-guard';
 import { initStartupLog, logStartup, closeStartupLog } from './startup-log';
+import { installMainLog, setMainLogDir } from './main-log';
+import { attachRendererRecovery } from './renderer-recovery';
 import { WorkspaceWatcher } from './workspace-watcher';
 import { ShellUpdater } from './shell-updater';
 import * as spellcheck from './spellcheck-manager';
@@ -31,6 +33,9 @@ import * as share from './share-manager';
 import { compareVersions } from './version-compare';
 
 app.name = 'Quilltap';
+
+// Tee the main process's console into shell.log; the startup sequences say where it lives
+installMainLog();
 
 const isDev = !!process.env.ELECTRON_DEV;
 
@@ -809,10 +814,8 @@ function createMainWindow(urlPath?: string): BrowserWindow {
     console.error(`[Renderer] Failed to load: ${validatedURL} — ${errorDescription} (${errorCode})`);
   });
 
-  // Log render process crashes
-  win.webContents.on('render-process-gone', (_event, details) => {
-    console.error('[Renderer] Process gone:', details.reason, details.exitCode);
-  });
+  // Reload the page when its renderer crashes, and offer to when it hangs
+  attachRendererRecovery(win, { baseUrl, initialUrl: url, isQuitting: () => isQuitting });
 
   win.loadURL(url);
   win.once('ready-to-show', () => {
@@ -912,6 +915,7 @@ function onSplashReady(): void {
  */
 async function devStartupSequence(): Promise<void> {
   autoStartPending = false;
+  setMainLogDir(app.getPath('logs'));
 
   sendSplashUpdate({
     phase: 'waiting-health',
@@ -953,6 +957,8 @@ async function devStartupSequence(): Promise<void> {
  */
 async function remoteStartupSequence(): Promise<void> {
   autoStartPending = false;
+  // No local instance to keep shell.log in, so it goes to the OS's logs folder
+  setMainLogDir(app.getPath('logs'));
 
   const url = appSettings.remoteServerUrl;
   if (!url) {
@@ -1060,6 +1066,7 @@ async function dockerStartupSequence(dataDir: string): Promise<void> {
 
   // Initialize startup log (overwrites any previous log)
   initStartupLog(dataDir);
+  setMainLogDir(path.join(dataDir, 'logs'));
 
   dockerManager.setDataDir(dataDir);
   console.log(`[Main] Docker startup with data directory: ${dataDir}`);
@@ -1220,6 +1227,7 @@ async function embeddedStartupSequence(dataDir: string): Promise<void> {
 
   // Initialize startup log (overwrites any previous log)
   initStartupLog(dataDir);
+  setMainLogDir(path.join(dataDir, 'logs'));
 
   console.log(`[Main] Embedded server startup with data directory: ${dataDir}`);
 

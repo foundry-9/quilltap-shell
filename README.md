@@ -124,7 +124,7 @@ The script reads the version from `package.json`, creates an annotated git tag, 
 
 The Launcher passes two environment variables to the server in all launch modes: `QUILLTAP_SHELL` (the Launcher version string) and `QUILLTAP_SHELL_CAPABILITIES` (a comma-delimited set of capability flags: `SPELLCHECK_DICTIONARY`, `NATIVE_NAV_MENU`, and, on macOS only, `NATIVE_SHARE`).
 
-In Direct mode, the Launcher downloads standalone server tarballs from GitHub Releases, unpacks them into a local cache, installs the platform's prebuilt native modules (`better-sqlite3`, `sharp`, `@napi-rs/canvas`), and spawns the Next.js standalone server as a child process. Server stdout/stderr is written to `embedded-server.log` in the data directory's logs folder.
+In Direct mode, the Launcher downloads standalone server tarballs from GitHub Releases, unpacks them into a local cache, installs the platform's prebuilt native modules (`better-sqlite3`, `sharp`, `@napi-rs/canvas`), and spawns the Next.js standalone server as a child process. Server stdout/stderr is written to `embedded-server.log` in the data directory's logs folder. The Launcher's own console (including the reason whenever the window's page crashes, and the page's warnings and errors) goes to `shell.log` beside it; in Remote mode, which has no local instance, `shell.log` is kept in the operating system's logs folder (`~/Library/Logs/Quilltap/` on macOS).
 
 Health checking polls the server's health endpoint with an abort callback for fatal errors — version guard blocks, migration failures, module-not-found — so the startup sequence fails fast instead of polling for two minutes against an unrecoverable state.
 

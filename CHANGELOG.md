@@ -1,5 +1,13 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.11
+
+### Changes
+
+- **A fallen page is helped back up**: When the window's page crashed (as one did after nearly eight hours of honest labour, by all appearances from simple exhaustion of memory), the shell noted the fact under its breath and left the window standing there entirely white, its menus calling into an empty room, until one quit and started over. It now reloads the page at the very address it was on, the in-app route included, and says briefly that it has done so. Should the page fall over three times inside two minutes, the shell stops propping it up and shows a plain page explaining the situation, with a **Reload** button for when one is ready to try again. A page that merely stops answering is offered the choice of waiting or reloading. Text typed and not yet sent cannot be saved from a crashed page, alas, and the notice says as much.
+
+- **The shell keeps a diary**: The main process's console, which had been talking to nobody, is now written to `shell.log` in the instance's `logs/` folder (rolled at 5 MB, five files kept), the early part of each launch included. This captures the reason Electron gives whenever the page dies (`oom`, `crashed`, `killed` and so on) and the page's own warnings and errors leading up to it, which is what anyone investigating such a crash will want first. In Remote and development modes, having no local instance to write in, it goes to the operating system's logs folder (`~/Library/Logs/Quilltap/` on macOS). The embedded server's log rotation and this one now share the same machinery.
+
 ## 4.2.10
 
 ### Changes
