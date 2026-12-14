@@ -8,20 +8,38 @@ import * as crypto from 'crypto';
 /** GitHub repository for release asset URLs */
 export const GITHUB_REPO = 'foundry-9/quilltap-server';
 
-/** Directory where the standalone server tarball is cached (extracted) */
-export const STANDALONE_CACHE_DIR = (() => {
+/**
+ * The per-OS folder that Quilltap's caches live in: `~/Library/Caches/Quilltap`
+ * on macOS, `%LOCALAPPDATA%\Quilltap` on Windows, `$XDG_CACHE_HOME/quilltap`
+ * (or `~/.cache/quilltap`) on Linux.
+ */
+const QUILLTAP_CACHE_BASE = (() => {
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA
       || path.join(os.homedir(), 'AppData', 'Local');
-    return path.join(localAppData, 'Quilltap', 'standalone');
+    return path.join(localAppData, 'Quilltap');
   }
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Caches', 'Quilltap', 'standalone');
+    return path.join(os.homedir(), 'Library', 'Caches', 'Quilltap');
   }
   // Linux
   const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
-  return path.join(cacheHome, 'quilltap', 'standalone');
+  return path.join(cacheHome, 'quilltap');
 })();
+
+/**
+ * The shell's own standalone server cache root. Each server version is kept
+ * in `<root>/<version>/`. The npm CLI keeps its copy in the sibling
+ * `cli-standalone`, which the shell never touches (see the standalone cache
+ * contract, quilltap-server docs/developer/features/standalone-cache-shell-contract.md).
+ */
+export const STANDALONE_CACHE_ROOT = path.join(QUILLTAP_CACHE_BASE, 'shell-standalone');
+
+/**
+ * The single-tree cache that the shell and the CLI once shared. The shell
+ * deletes it once (see `removeLegacyStandaloneCache`) and never uses it.
+ */
+export const LEGACY_STANDALONE_CACHE_DIR = path.join(QUILLTAP_CACHE_BASE, 'standalone');
 
 /** Build the download URL for a standalone tarball version */
 export function standaloneDownloadUrl(version: string): string {

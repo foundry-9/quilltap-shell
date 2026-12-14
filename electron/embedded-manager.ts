@@ -1,8 +1,9 @@
 import { ChildProcess, spawn } from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
-import { HOST_PORT, STANDALONE_CACHE_DIR, APP_VERSION, SHELL_CAPABILITIES } from './constants';
+import { HOST_PORT, APP_VERSION, SHELL_CAPABILITIES } from './constants';
 import { appendRollingLog } from './rolling-log';
+import { clearInUse, markInUse } from './standalone-cache';
 
 const SERVER_LOG_NAME = 'embedded-server.log';
 /** Rotate at 10 MB; keep the live log plus numbered archives `.1` … `.9` */
@@ -13,34 +14,42 @@ function appendServerLog(dataDir: string, line: string): void {
   appendRollingLog(path.join(dataDir, 'logs', SERVER_LOG_NAME), line, SERVER_LOG_LIMITS);
 }
 
+/** Where the server to spawn was found */
+interface ResolvedServer {
+  serverPath: string;
+  /** The cache version folder it lives in, or null for an override or local build */
+  cacheVersionDir: string | null;
+}
+
 /**
  * Resolve the path to the Next.js standalone server.js.
  *
- * - Looks in the standalone cache directory first (downloaded from GitHub Releases)
+ * - Respects the `QUILLTAP_STANDALONE_DIR` environment variable override
+ * - Otherwise uses the given version folder of the standalone cache
+ *   (downloaded from GitHub Releases)
  * - Falls back to a local `.next/standalone/server.js` for development/testing
- * - Respects `QUILLTAP_STANDALONE_DIR` environment variable override
  */
-function resolveServerPath(): string {
+function resolveServer(cacheVersionDir: string): ResolvedServer {
   // Environment variable override
   const overrideDir = process.env.QUILLTAP_STANDALONE_DIR;
   if (overrideDir) {
     const override = path.join(overrideDir, 'server.js');
     if (fs.existsSync(override)) {
-      return override;
+      return { serverPath: override, cacheVersionDir: null };
     }
   }
 
-  // Downloaded standalone cache
-  const cached = path.join(STANDALONE_CACHE_DIR, 'server.js');
+  // Downloaded standalone cache, this version's folder
+  const cached = path.join(cacheVersionDir, 'server.js');
   if (fs.existsSync(cached)) {
-    return cached;
+    return { serverPath: cached, cacheVersionDir };
   }
 
   // Local / CI testing — use the Next.js standalone output directly
   const projectRoot = path.join(__dirname, '..');
   const local = path.join(projectRoot, '.next', 'standalone', 'server.js');
   if (fs.existsSync(local)) {
-    return local;
+    return { serverPath: local, cacheVersionDir: null };
   }
 
   throw new Error(
@@ -86,11 +95,15 @@ export class EmbeddedManager {
 
   /**
    * Start the Quilltap server using Electron's bundled Node.js.
-   * Spawns `process.execPath` with ELECTRON_RUN_AS_NODE=1 to run server.js.
+   * Spawns `process.execPath` with ELECTRON_RUN_AS_NODE=1 to run server.js
+   * from `cacheVersionDir`, the standalone cache's folder for the version to
+   * run. While the server runs, that folder carries an in-use marker naming
+   * the server's PID, so no pruning or re-download removes it.
    */
   startServer(
     dataDir: string,
     bindAddress: string,
+    cacheVersionDir: string,
     onOutput?: (line: string) => void,
     onError?: (error: string) => void,
   ): void {
@@ -104,8 +117,9 @@ export class EmbeddedManager {
     this.lastExitCode = null;
 
     let serverPath: string;
+    let markedDir: string | null;
     try {
-      serverPath = resolveServerPath();
+      ({ serverPath, cacheVersionDir: markedDir } = resolveServer(cacheVersionDir));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[EmbeddedManager]', msg);
@@ -121,7 +135,7 @@ export class EmbeddedManager {
     const hostTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
     // The standalone tarball has node_modules intact. Native modules are
-    // symlinked in by StandaloneDownloadManager.linkNativeModules().
+    // copied in by StandaloneDownloadManager.linkNativeModules().
     const serverDir = path.dirname(serverPath);
     const modulesDir = path.join(serverDir, 'node_modules');
     console.log(`[EmbeddedManager] Modules dir: ${modulesDir}`);
@@ -157,6 +171,18 @@ export class EmbeddedManager {
       // Set cwd to the server directory so relative paths in server.js resolve correctly
       cwd: serverDir,
     });
+
+    // Mark the version folder in use for as long as this server runs.
+    const serverPid = this.childProcess.pid;
+    if (markedDir && serverPid) {
+      try {
+        markInUse(markedDir, serverPid);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[EmbeddedManager] Could not mark ${markedDir} in use: ${msg}`);
+      }
+      this.childProcess.once('exit', () => clearInUse(markedDir, serverPid));
+    }
 
     this.childProcess.stdout?.on('data', (data: Buffer) => {
       const lines = data.toString().split('\n').filter(Boolean);

@@ -1,6 +1,6 @@
 {
   "name": "quilltap-shell",
-  "version": "4.2.11",
+  "version": "4.2.12",
   "description": "Electron desktop shell for the Quilltap server",
   "main": "dist-electron/main.js",
   "private": true,
@@ -27,7 +27,8 @@
     "electron:build:win": "npm run electron:check-server-deps && npm run electron:compile && npm run electron:select-native && electron-builder --win",
     "electron:build:linux": "npm run electron:check-server-deps && npm run electron:compile && npm run electron:select-native && electron-builder --linux",
     "typecheck": "tsc -p electron/tsconfig.json --noEmit",
-    "clean:server-cache": "npx tsx scripts/clean-server-cache.ts"
+    "clean:server-cache": "npx tsx scripts/clean-server-cache.ts",
+    "test": "tsc -p tests/tsconfig.json && node --test \"dist-test/tests/**/*.test.js\""
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

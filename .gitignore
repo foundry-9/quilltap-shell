@@ -142,3 +142,4 @@ vite.config.ts.timestamp-*
 .vscode
 dist-electron
 .DS_Store
+dist-test

@@ -13,10 +13,12 @@ import {
   DOCKER_IMAGE,
   HEALTH_MAX_ATTEMPTS,
   hostBindAddress,
+  LEGACY_STANDALONE_CACHE_DIR,
 } from './constants';
 import { DockerManager } from './docker-manager';
 import { EmbeddedManager } from './embedded-manager';
 import { StandaloneDownloadManager } from './standalone-download-manager';
+import { clearInUse, markInUse, removeLegacyStandaloneCache } from './standalone-cache';
 import { HealthChecker } from './health-checker';
 import { SplashUpdate, DirectoryInfo, DirectorySizeInfo, RuntimeMode, WindowBounds, VersionOption, NavigationListing, NavigationListingItem, ShareResult } from './types';
 import { buildNavigationMenus, fetchNavigationListing } from './navigation-menu';
@@ -1307,66 +1309,80 @@ async function embeddedStartupSequence(dataDir: string): Promise<void> {
     }
   }
 
-  // Step 2b: Link native modules into standalone directory
+  // Hold the version folder with the shell's own PID until the server is
+  // forked and holds it with its own, so no other process prunes it meanwhile.
+  const versionDir = standaloneManager.getVersionDir(targetVersion);
   try {
-    standaloneManager.linkNativeModules();
+    markInUse(versionDir, process.pid);
   } catch (err) {
-    console.warn('[Main] Native module linking warning:', err);
-    // Non-fatal — server may still work without some native modules
+    console.warn('[Main] Could not mark the server version in use:', err);
   }
-
-  // Step 2c: Reconcile node-pty's spawn-helper. It is a separate build artifact
-  // the tarball ships but node-pty's loader can fail to find (or find without
-  // its exec bit), causing `posix_spawnp failed` when a PTY is spawned.
-  try {
-    standaloneManager.reconcileNodePtyHelper();
-  } catch (err) {
-    console.warn('[Main] node-pty helper reconciliation warning:', err);
-    // Non-fatal — only the in-app terminal feature would be affected
-  }
-
-  // Step 3: Start the embedded server
-  sendSplashUpdate({
-    phase: 'starting-server',
-    message: 'Starting Quilltap server...',
-    detail: 'Using embedded Node.js runtime',
-  });
 
   let startError: string | null = null;
   let serverFatalError: string | null = null;
 
-  embeddedManager.startServer(
-    dataDir,
-    hostBindAddress(appSettings.exposeToNetwork),
-    (line) => {
-      console.log('[EmbeddedManager] output:', line);
+  try {
+    // Step 2b: Link native modules into this version's folder
+    try {
+      standaloneManager.linkNativeModules(targetVersion);
+    } catch (err) {
+      console.warn('[Main] Native module linking warning:', err);
+      // Non-fatal — server may still work without some native modules
+    }
 
-      // Detect fatal/blocking errors from structured JSON log lines.
-      // These indicate the server cannot start and will never become healthy.
-      if (line.includes('"level":"error"') && (
-        line.includes('Fatal error') ||
-        line.includes('Version guard BLOCKED') ||
-        line.includes('cannot run migrations') ||
-        line.includes('cannot start server')
-      )) {
-        try {
-          const parsed = JSON.parse(line.startsWith('[stderr] ') ? line.slice(9) : line);
-          serverFatalError = parsed.message + (parsed.context?.error ? `: ${parsed.context.error}` : '');
-        } catch {
-          serverFatalError = line;
+    // Step 2c: Reconcile node-pty's spawn-helper. It is a separate build artifact
+    // the tarball ships but node-pty's loader can fail to find (or find without
+    // its exec bit), causing `posix_spawnp failed` when a PTY is spawned.
+    try {
+      standaloneManager.reconcileNodePtyHelper(targetVersion);
+    } catch (err) {
+      console.warn('[Main] node-pty helper reconciliation warning:', err);
+      // Non-fatal — only the in-app terminal feature would be affected
+    }
+
+    // Step 3: Start the embedded server
+    sendSplashUpdate({
+      phase: 'starting-server',
+      message: 'Starting Quilltap server...',
+      detail: 'Using embedded Node.js runtime',
+    });
+
+    embeddedManager.startServer(
+      dataDir,
+      hostBindAddress(appSettings.exposeToNetwork),
+      versionDir,
+      (line) => {
+        console.log('[EmbeddedManager] output:', line);
+
+        // Detect fatal/blocking errors from structured JSON log lines.
+        // These indicate the server cannot start and will never become healthy.
+        if (line.includes('"level":"error"') && (
+          line.includes('Fatal error') ||
+          line.includes('Version guard BLOCKED') ||
+          line.includes('cannot run migrations') ||
+          line.includes('cannot start server')
+        )) {
+          try {
+            const parsed = JSON.parse(line.startsWith('[stderr] ') ? line.slice(9) : line);
+            serverFatalError = parsed.message + (parsed.context?.error ? `: ${parsed.context.error}` : '');
+          } catch {
+            serverFatalError = line;
+          }
         }
-      }
 
-      sendSplashUpdate({
-        phase: 'starting-server',
-        message: 'Starting Quilltap server...',
-        detail: line.length > 120 ? line.substring(0, 117) + '...' : line,
-      });
-    },
-    (error) => {
-      startError = error;
-    },
-  );
+        sendSplashUpdate({
+          phase: 'starting-server',
+          message: 'Starting Quilltap server...',
+          detail: line.length > 120 ? line.substring(0, 117) + '...' : line,
+        });
+      },
+      (error) => {
+        startError = error;
+      },
+    );
+  } finally {
+    clearInUse(versionDir, process.pid);
+  }
 
   // Give the process a moment to fail immediately
   await new Promise(resolve => setTimeout(resolve, 2000));
@@ -1416,6 +1432,18 @@ async function embeddedStartupSequence(dataDir: string): Promise<void> {
     });
   }, () => serverFatalError);
 
+  const started = healthStatus.status === 'locked'
+    || healthStatus.status === 'healthy'
+    || healthStatus.status === 'degraded';
+  if (started) {
+    // The new version is running: older cached versions may now go.
+    try {
+      standaloneManager.pruneAfterStart(targetVersion);
+    } catch (err) {
+      console.warn('[Main] Could not prune the server cache:', err);
+    }
+  }
+
   if (healthStatus.status === 'locked') {
     sendSplashUpdate({ phase: 'ready', message: 'Database locked — passphrase required' });
     closeStartupLog();
@@ -1464,6 +1492,13 @@ app.whenReady().then(async () => {
   dockerManager = new DockerManager();
   embeddedManager = new EmbeddedManager();
   standaloneManager = new StandaloneDownloadManager();
+
+  // The cache the shell once shared with the CLI is no longer used: remove it
+  // (once; afterwards there is nothing there to find). Runs in the background.
+  removeLegacyStandaloneCache(LEGACY_STANDALONE_CACHE_DIR).then(
+    (removed) => { if (removed) console.log(`[Main] Removed the old shared server cache at ${LEGACY_STANDALONE_CACHE_DIR}`); },
+    (err) => console.warn('[Main] Could not remove the old shared server cache:', err),
+  );
   healthChecker = isDev
     ? new HealthChecker('http://localhost:3000/api/health')
     : new HealthChecker();

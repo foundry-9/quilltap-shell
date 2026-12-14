@@ -1,5 +1,15 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.12
+
+### Changes
+
+- **The server gets rooms of its own**: The shell and the `quilltap` command-line tool had for some time been lodging their downloaded servers in the same cupboard (`…/Quilltap/standalone`), with a single label on the door, and each would sweep the cupboard bare before unpacking its own. When the two preferred different versions, every change of mind cost a full download, and a re-unpacking could pull the floorboards out from under a server that was running at the time. The command-line tool moved out in server 4.17 to `cli-standalone`; the shell now follows suit and keeps its servers in `shell-standalone`, one folder per version. A version is unpacked beside its fellows and moved into place only when complete, the folder of a running server is marked as occupied (by the server's own process number) and is never removed while so marked, and after each successful start the shell keeps the version just started and the two most recently started others, clearing out the rest along with any half-finished parcels left by departed processes. Switching back and forth between versions therefore no longer downloads anything twice. A forced fresh download of a version declines politely while a server is running from it.
+
+- **The old cupboard is cleared away**: On first launch the shell removes the old shared `standalone` folder (moving it aside first, so that nobody catches it half-dismantled), and thereafter finds nothing there to remove. It does not lay a finger on the command-line tool's `cli-standalone`. Anyone still running a `quilltap` command-line tool older than server 4.17 should stop it before opening this version, since that tool still lives in the old cupboard. `npm run clean:server-cache` now empties `shell-standalone` (sparing any version a server is running from) and removes the old folder too.
+
+- **The shell acquires a test bench**: `npm test` compiles the tests under `tests/` and runs them with Node's own test runner. The first of them put the new cache through its paces: versions side by side, switching without downloading, atomic installation, the occupied markers, pruning, the refused forced download, and the removal of the old folder.
+
 ## 4.2.11
 
 ### Changes

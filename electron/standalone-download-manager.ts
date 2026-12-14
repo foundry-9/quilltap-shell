@@ -2,14 +2,22 @@ import * as https from 'https';
 import * as http from 'http';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
 import { DownloadProgress, RuntimeMode, VersionOption } from './types';
 import {
-  STANDALONE_CACHE_DIR,
+  STANDALONE_CACHE_ROOT,
   GITHUB_REPO,
   DOWNLOAD_MAX_RETRIES,
   DOWNLOAD_PROGRESS_THROTTLE_MS,
 } from './constants';
+import {
+  VersionInUseError,
+  installExtract,
+  isVersionComplete,
+  listCompleteVersions,
+  livePidsInUse,
+  pruneCache,
+  versionDir,
+} from './standalone-cache';
 
 // Use dynamic import for tar (ESM package)
 let tarExtract: (opts: { file: string; cwd: string }) => Promise<void>;
@@ -41,50 +49,54 @@ function copyDirRecursive(src: string, dest: string): void {
 
 /**
  * Manages downloading, caching, and extracting the Quilltap standalone
- * server tarball from GitHub Releases. Also handles symlinking native
- * modules from the Electron app's node_modules into the standalone directory.
+ * server tarball from GitHub Releases, and injecting the shell's native
+ * modules into the extracted tree.
+ *
+ * Each version is kept in its own folder, `<root>/<version>/`, under a cache
+ * root that belongs to the shell alone, following the standalone cache
+ * contract (see ./standalone-cache.ts).
  */
 export class StandaloneDownloadManager {
-  private cacheDir: string;
+  private readonly cacheRoot: string;
 
-  constructor() {
-    this.cacheDir = STANDALONE_CACHE_DIR;
+  /** @param cacheRoot - the cache root; tests pass a scratch folder */
+  constructor(cacheRoot: string = STANDALONE_CACHE_ROOT) {
+    this.cacheRoot = cacheRoot;
   }
 
-  /** Return the cache directory path */
-  getCacheDir(): string {
-    return this.cacheDir;
+  /** The cache root, which holds one folder per version */
+  getCacheRoot(): string {
+    return this.cacheRoot;
   }
 
-  /** Path to server.js in the cache */
-  getServerPath(): string {
-    return path.join(this.cacheDir, 'server.js');
+  /** The folder a version is (or would be) kept in */
+  getVersionDir(version: string): string {
+    return versionDir(this.cacheRoot, version);
   }
 
-  /** Check if the cached standalone matches the expected version */
+  /** Is a complete copy of this version in the cache? */
   isCacheValid(version: string): boolean {
-    const versionFile = path.join(this.cacheDir, '.version');
-    const serverJs = this.getServerPath();
-
-    if (!fs.existsSync(serverJs)) {
-      return false;
-    }
-
-    try {
-      const cachedVersion = fs.readFileSync(versionFile, 'utf-8').trim();
-      return cachedVersion === version;
-    } catch {
-      return false;
-    }
+    return isVersionComplete(this.getVersionDir(version));
   }
 
-  /** Get the currently cached version, or null if no cache */
+  /**
+   * The cached version to fall back on when the wanted one cannot be
+   * determined: the most recently started complete version, or null.
+   */
   getCachedVersion(): string | null {
-    try {
-      return fs.readFileSync(path.join(this.cacheDir, '.version'), 'utf-8').trim();
-    } catch {
-      return null;
+    return listCompleteVersions(this.cacheRoot)[0] ?? null;
+  }
+
+  /**
+   * Prune the cache after `version` has started successfully: keep it and the
+   * two most recently started others, never one a server runs from.
+   */
+  pruneAfterStart(version: string): string[] {
+    const removed = pruneCache(this.cacheRoot, version);
+    if (removed.length > 0) {
+      console.log(`[StandaloneDownloadManager] Pruned cached server versions: ${removed.join(', ')}`);
     }
+    return removed;
   }
 
   /** Build download URL for a specific version */
@@ -154,22 +166,39 @@ export class StandaloneDownloadManager {
   }
 
   /**
-   * Ensure the standalone tarball is downloaded and extracted.
-   * Returns the path to the cache directory.
+   * Make sure `<root>/<version>/` holds a complete copy of the standalone
+   * server, downloading and extracting it if not. Returns the version folder.
+   *
+   * The tarball goes to `<root>/.download-<version>-<pid>.tar.gz` and is
+   * extracted to `<root>/.extract-<version>-<pid>/`; `.version` is written last
+   * and the folder is renamed into place, so no other process ever sees a
+   * half-written version and no other version is touched.
+   *
+   * With `force`, the version is downloaded again and the fresh copy swapped
+   * in; that is refused with a VersionInUseError while a server runs from it.
    */
   async ensureStandalone(
     version: string,
     onProgress?: (progress: DownloadProgress) => void,
     options?: { force?: boolean },
   ): Promise<string> {
-    if (!options?.force && this.isCacheValid(version)) {
-      return this.cacheDir;
+    const target = this.getVersionDir(version);
+    const force = Boolean(options?.force);
+
+    if (force) {
+      const pids = livePidsInUse(target);
+      if (pids.length > 0) throw new VersionInUseError(version, pids);
+    } else if (isVersionComplete(target)) {
+      return target;
     }
 
     await ensureTar();
 
     const url = StandaloneDownloadManager.getDownloadUrl(version);
-    const tarballPath = path.join(os.tmpdir(), `quilltap-standalone-${version}.tar.gz`);
+    const tarballPath = path.join(this.cacheRoot, `.download-${version}-${process.pid}.tar.gz`);
+    const extractDir = path.join(this.cacheRoot, `.extract-${version}-${process.pid}`);
+
+    fs.mkdirSync(this.cacheRoot, { recursive: true });
 
     let lastError: Error | undefined;
 
@@ -177,28 +206,28 @@ export class StandaloneDownloadManager {
       try {
         await this.downloadFile(url, tarballPath, onProgress);
 
-        // Clean existing cache
-        if (fs.existsSync(this.cacheDir)) {
-          fs.rmSync(this.cacheDir, { recursive: true, force: true });
-        }
-        fs.mkdirSync(this.cacheDir, { recursive: true });
+        fs.rmSync(extractDir, { recursive: true, force: true });
+        fs.mkdirSync(extractDir);
+        await tarExtract({ file: tarballPath, cwd: extractDir });
 
-        // Extract
-        await tarExtract({ file: tarballPath, cwd: this.cacheDir });
+        // The version sidecar last: until it is written the folder is incomplete.
+        fs.writeFileSync(path.join(extractDir, '.version'), version, 'utf-8');
 
-        // Write version sidecar
-        fs.writeFileSync(path.join(this.cacheDir, '.version'), version, 'utf-8');
-
-        // Clean up tarball
         try { fs.unlinkSync(tarballPath); } catch { /* ignore */ }
 
-        return this.cacheDir;
+        installExtract(extractDir, target, version, force);
+        return target;
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
-        console.error(`[StandaloneDownloadManager] Attempt ${attempt}/${DOWNLOAD_MAX_RETRIES} failed: ${lastError.message}`);
 
-        // Clean up partial downloads
+        // Clean up this attempt's download and extract
         try { fs.unlinkSync(tarballPath); } catch { /* ignore */ }
+        fs.rmSync(extractDir, { recursive: true, force: true });
+
+        // A server started from this version meanwhile: retrying cannot help.
+        if (lastError instanceof VersionInUseError) throw lastError;
+
+        console.error(`[StandaloneDownloadManager] Attempt ${attempt}/${DOWNLOAD_MAX_RETRIES} failed: ${lastError.message}`);
 
         if (attempt < DOWNLOAD_MAX_RETRIES) {
           const delayMs = Math.pow(2, attempt) * 1000;
@@ -226,9 +255,11 @@ export class StandaloneDownloadManager {
    *
    * We copy (not symlink) because symlinked modules resolve their transitive
    * dependencies relative to the symlink target, where they aren't available.
+   * The copies go into this version's own folder, which belongs to the shell
+   * alone, so they never reach the CLI's cache.
    */
-  linkNativeModules(): void {
-    const standaloneNodeModules = path.join(this.cacheDir, 'node_modules');
+  linkNativeModules(version: string): void {
+    const standaloneNodeModules = path.join(this.getVersionDir(version), 'node_modules');
 
     if (!fs.existsSync(standaloneNodeModules)) {
       fs.mkdirSync(standaloneNodeModules, { recursive: true });
@@ -372,11 +403,11 @@ export class StandaloneDownloadManager {
    * helper, so this is a no-op there. Idempotent and non-fatal by design, it
    * runs on every embedded boot so a previously-extracted cache self-heals too.
    */
-  reconcileNodePtyHelper(): void {
+  reconcileNodePtyHelper(version: string): void {
     // Windows uses ConPTY — there is no spawn-helper to reconcile.
     if (process.platform === 'win32') return;
 
-    const ptyDir = path.join(this.cacheDir, 'node_modules', 'node-pty');
+    const ptyDir = path.join(this.getVersionDir(version), 'node_modules', 'node-pty');
     const prebuildsDir = path.join(ptyDir, 'prebuilds');
 
     // Server versions without node-pty (or a not-yet-extracted cache): nothing to do.
@@ -537,7 +568,7 @@ export class StandaloneDownloadManager {
   }
 
   /** Download a file from a URL, following redirects, with progress reporting */
-  private downloadFile(
+  protected downloadFile(
     url: string,
     destPath: string,
     onProgress?: (progress: DownloadProgress) => void,

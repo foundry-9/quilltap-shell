@@ -2,36 +2,52 @@
 /**
  * Clean Server Cache
  *
- * Removes the downloaded standalone server cache so the next launch
- * downloads and extracts a fresh copy.
+ * Removes the shell's downloaded standalone server cache (every cached
+ * version) so the next launch downloads and extracts a fresh copy. Also
+ * removes the old cache the shell once shared with the npm CLI, if it is
+ * still there. The CLI's own cache (`cli-standalone`) is left alone.
+ *
+ * Versions a server is running from right now are kept.
  *
  * Usage:
  *   npx tsx scripts/clean-server-cache.ts
  *   npm run clean:server-cache
  */
 
-import * as path from 'path';
-import * as os from 'os';
 import * as fs from 'fs';
+import * as path from 'path';
+import { LEGACY_STANDALONE_CACHE_DIR, STANDALONE_CACHE_ROOT } from '../electron/constants';
+import { livePidsInUse, removeLegacyStandaloneCache } from '../electron/standalone-cache';
 
-function getCacheDir(): string {
-  if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA
-      || path.join(os.homedir(), 'AppData', 'Local');
-    return path.join(localAppData, 'Quilltap', 'standalone');
+function cleanShellCache(root: string): void {
+  if (!fs.existsSync(root)) {
+    console.log(`Nothing to clean (${root} does not exist)`);
+    return;
   }
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Caches', 'Quilltap', 'standalone');
+
+  let kept = 0;
+  for (const name of fs.readdirSync(root)) {
+    const full = path.join(root, name);
+    const pids = livePidsInUse(full);
+    if (pids.length > 0) {
+      console.log(`Kept ${name}: a server is running from it (PID ${pids.join(', ')})`);
+      kept++;
+      continue;
+    }
+    fs.rmSync(full, { recursive: true, force: true });
   }
-  const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
-  return path.join(cacheHome, 'quilltap', 'standalone');
+  if (kept === 0) fs.rmSync(root, { recursive: true, force: true });
+  console.log(`Cleared ${root}`);
 }
 
-const cacheDir = getCacheDir();
-
-if (fs.existsSync(cacheDir)) {
-  fs.rmSync(cacheDir, { recursive: true, force: true });
-  console.log(`Cleared ${cacheDir}`);
-} else {
-  console.log(`Nothing to clean (${cacheDir} does not exist)`);
+async function main(): Promise<void> {
+  cleanShellCache(STANDALONE_CACHE_ROOT);
+  if (await removeLegacyStandaloneCache(LEGACY_STANDALONE_CACHE_DIR)) {
+    console.log(`Removed the old shared cache at ${LEGACY_STANDALONE_CACHE_DIR}`);
+  }
 }
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
