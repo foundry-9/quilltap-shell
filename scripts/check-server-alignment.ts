@@ -4,7 +4,7 @@
  *
  * The shell force-injects its own copies of sharp, better-sqlite3 (the
  * better-sqlite3-multiple-ciphers alias), @napi-rs/canvas, and their platform
- * binaries (@img/*, @napi-rs/canvas-*) into every
+ * binaries (@img/*, @napi-rs/canvas-*), plus node-pty on macOS, into every
  * extracted server tarball (see electron/standalone-download-manager.ts), so
  * the versions installed HERE are what the embedded server actually runs.
  * If they drift outside the ranges the server declares, the server executes
@@ -61,6 +61,7 @@ const INJECTED_MODULES: Array<{
     expectedPackageName: '@napi-rs/canvas',
     serverManifest: 'packages/quilltap/package.json',
   },
+  { shellModule: 'node-pty', serverDepKey: 'node-pty', expectedPackageName: 'node-pty', serverManifest: 'package.json' },
 ];
 
 function locateServerRepo(): string | null {

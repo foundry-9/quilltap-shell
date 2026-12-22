@@ -3,7 +3,7 @@
  * Select Native Modules for Electron
  *
  * Selects the prebuilt N-API binaries for the build platform and probes the SQLite
- * driver under Electron. The three native dependencies are handled as follows:
+ * driver under Electron. The native dependencies are handled as follows:
  *
  * - sharp and @napi-rs/canvas are distributed as per-platform prebuilt packages. Step 1
  *   installs the one that matches this platform and removes the rest.
@@ -12,9 +12,13 @@
  *   prebuild for this platform and removes the compile-time sources.
  * - Step 3 loads the driver under Electron's Node, the same way the embedded server
  *   loads it at runtime, and checks that the loader picked the right binary.
+ * - node-pty ships prebuilds for macOS and Windows inside its npm tarball. Only the
+ *   macOS app uses the shell's copy (it must be signed with the app), so Step 4 prunes it
+ *   to this platform and spawns a terminal under Electron on macOS, and does nothing
+ *   elsewhere, where electron-builder.yml leaves it out of the package.
  *
- * Step 1's `npm install --no-save` re-extracts any package it re-resolves, so the prune
- * in Step 2 must run after it.
+ * Step 1's `npm install --no-save` re-extracts any package it re-resolves, so the prunes
+ * in Steps 2 and 4 must run after it.
  *
  * This must run BEFORE electron-builder packages the app. The selected modules end up
  * in node_modules/ and electron-builder's default asarUnpack behaviour places .node
@@ -28,7 +32,7 @@
  */
 
 import { execSync, spawnSync } from 'child_process';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'fs';
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync } from 'fs';
 import { join } from 'path';
 
 const PROJECT_ROOT = join(__dirname, '..');
@@ -66,7 +70,7 @@ console.log(`    Electron: ${electronVersion}`);
 console.log(`    Arch:     ${targetArch}`);
 console.log('');
 
-// Step 1/3: Install correct platform-specific prebuilt binaries
+// Step 1/4: Install correct platform-specific prebuilt binaries
 //
 // sharp and @napi-rs/canvas are distributed as prebuilt N-API binaries in
 // per-platform packages (they are not compiled here), so we select the right
@@ -74,7 +78,7 @@ console.log('');
 // recompilation. This runs before Step 2 because the npm install below
 // re-resolves the whole tree and may re-extract better-sqlite3, which would
 // undo the prune.
-console.log('==> Step 1/3: Installing platform-specific prebuilt binaries');
+console.log('==> Step 1/4: Installing platform-specific prebuilt binaries');
 
 const targetPlatform = process.platform;
 
@@ -166,13 +170,13 @@ if (allFound) {
   process.exit(1);
 }
 
-// Step 2/3: Prune the SQLite driver to this platform's prebuild
+// Step 2/4: Prune the SQLite driver to this platform's prebuild
 //
 // The driver ships eight prebuilds, one per platform and arch, plus the C++ and
 // SQLite sources used to compile them. The shell needs only the prebuild for the
 // platform it is building on, so everything else is removed.
 console.log('');
-console.log('==> Step 2/3: Pruning better-sqlite3-multiple-ciphers to this platform');
+console.log('==> Step 2/4: Pruning better-sqlite3-multiple-ciphers to this platform');
 
 // npm alias: package.json declares "better-sqlite3": "npm:better-sqlite3-multiple-ciphers@…"
 // so the directory is node_modules/better-sqlite3 despite the package name.
@@ -226,13 +230,13 @@ console.log(`    Removed: ${listPrebuilds(removedPrebuilds)}`);
 console.log(`    Removed: ${compileOnlyPaths.join(', ')}`);
 console.log('    ✓ SQLite driver pruned to this platform');
 
-// Step 3/3: Probe the driver under Electron
+// Step 3/4: Probe the driver under Electron
 //
 // Loads the package directory, so the driver's own platform detection (lib/binding.js,
 // reached through main) runs under Electron's Node. The probe opens an in-memory
 // database and reports the cipher and SQLite versions.
 console.log('');
-console.log('==> Step 3/3: Probing the SQLite driver under Electron');
+console.log('==> Step 3/4: Probing the SQLite driver under Electron');
 
 const electronBin = require('electron') as unknown as string;
 const probe = spawnSync(
@@ -272,6 +276,60 @@ if (probe.status !== 0 || !probeMatch || probeMatch[1] !== 'chacha20') {
 const [, probeCipher, probeSqlite, probeAbi] = probeMatch;
 console.log(`    ✓ better-sqlite3-multiple-ciphers ${driverManifest.version} loads under Electron`
   + ` (cipher=${probeCipher}, SQLite ${probeSqlite}, NODE_MODULE_VERSION ${probeAbi})`);
+
+// Step 4/4: Prune node-pty to this platform and probe it under Electron (macOS only)
+//
+// The npm tarball carries about 58 MB of prebuilds, nearly all of it Windows debug
+// symbols. Everything left in the package is signed along with the app.
+console.log('');
+if (process.platform !== 'darwin') {
+  console.log('==> Step 4/4: node-pty is shipped on macOS only; nothing to do');
+} else {
+  console.log('==> Step 4/4: Pruning node-pty to this platform and probing it under Electron');
+
+  const ptyPath = join(PROJECT_ROOT, 'node_modules', 'node-pty');
+  const ptyPrebuildsDir = join(ptyPath, 'prebuilds');
+  const keepPtyPrebuild = `${targetPlatform}-${targetArch}`;
+  const helperPath = join(ptyPrebuildsDir, keepPtyPrebuild, 'spawn-helper');
+  for (const required of [join(ptyPrebuildsDir, keepPtyPrebuild, 'pty.node'), helperPath]) {
+    if (!existsSync(required)) {
+      console.error(`    ERROR: ${required} not found. Run npm install first.`);
+      process.exit(1);
+    }
+  }
+
+  for (const entry of readdirSync(ptyPrebuildsDir)) {
+    if (entry !== keepPtyPrebuild) rmSync(join(ptyPrebuildsDir, entry), { recursive: true, force: true });
+  }
+  for (const rel of ['deps', 'src', 'third_party', 'binding.gyp', 'build']) {
+    rmSync(join(ptyPath, rel), { recursive: true, force: true });
+  }
+  // The npm tarball ships the helper without its exec bit.
+  chmodSync(helperPath, 0o755);
+  console.log(`    Kept:    prebuilds/${keepPtyPrebuild}`);
+
+  const ptyProbe = spawnSync(
+    electronBin,
+    [
+      '-e',
+      "const term = require(process.env.QT_PTY_DIR).spawn('/bin/sh', ['-c', 'echo pty-ok'], {});"
+        + " let out = ''; term.onData((d) => { out += d; });"
+        + " term.onExit(() => setTimeout(() => { console.log(out); process.exit(out.includes('pty-ok') ? 0 : 3); }, 100));",
+    ],
+    {
+      cwd: PROJECT_ROOT,
+      env: { ...childEnv, ELECTRON_RUN_AS_NODE: '1', QT_PTY_DIR: ptyPath },
+      encoding: 'utf-8',
+      timeout: 30_000,
+    },
+  );
+  if (ptyProbe.status !== 0) {
+    console.error("    ERROR: node-pty could not spawn a terminal under Electron's Node.");
+    console.error(String(ptyProbe.stderr || ptyProbe.stdout || ptyProbe.error || '(no output)').trim());
+    process.exit(1);
+  }
+  console.log('    ✓ node-pty spawns a terminal under Electron');
+}
 
 console.log('');
 console.log('==> Done! Native modules are selected and ready for electron-builder.');

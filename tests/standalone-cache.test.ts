@@ -317,3 +317,33 @@ describe('removeLegacyStandaloneCache (shell work item 2)', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 });
+
+describe('node-pty injection', () => {
+  const version = '9.9.9';
+  let ptyDir: string;
+
+  beforeEach(() => {
+    // A server's node-pty as the tarball ships it, with a foreign build/Release
+    ptyDir = path.join(writeVersion(version), 'node_modules', 'node-pty');
+    fs.mkdirSync(path.join(ptyDir, 'build', 'Release'), { recursive: true });
+    fs.writeFileSync(path.join(ptyDir, 'build', 'Release', 'pty.node'), 'from the server');
+    fs.writeFileSync(path.join(ptyDir, 'package.json'), '{"name":"node-pty","version":"1.1.0"}');
+    const manager = new StandaloneDownloadManager(root);
+    manager.linkNativeModules(version);
+    manager.reconcileNodePtyHelper(version);
+  });
+
+  it('replaces the server copy with one that spawns a terminal on macOS', { skip: process.platform !== 'darwin' }, () => {
+    assert.equal(fs.existsSync(path.join(ptyDir, 'build')), false);
+    const script =
+      "const t = require(process.argv[1]).spawn('/bin/sh', ['-c', 'echo pty-ok'], {});" +
+      "let out = ''; t.onData((d) => { out += d; });" +
+      'setTimeout(() => { console.log(out); process.exit(0); }, 1000);';
+    const result = spawnSync(process.execPath, ['-e', script, ptyDir], { encoding: 'utf-8' });
+    assert.match(result.stdout, /pty-ok/, result.stderr);
+  });
+
+  it('leaves the server copy alone elsewhere', { skip: process.platform === 'darwin' }, () => {
+    assert.equal(fs.readFileSync(path.join(ptyDir, 'build', 'Release', 'pty.node'), 'utf-8'), 'from the server');
+  });
+});

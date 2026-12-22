@@ -15,7 +15,8 @@ files:
   # node_modules needs no entries here: electron-builder packages every
   # production dependency on its own, and reads only "!" exclusions from this
   # list when choosing what to ship from node_modules. The native modules among
-  # them (better-sqlite3, sharp with @img/*, @napi-rs/canvas) are the prebuilt
+  # them (better-sqlite3, sharp with @img/*, @napi-rs/canvas, and on macOS
+  # node-pty) are the prebuilt
   # N-API binaries selected for the target platform by
   # scripts/select-native-modules.ts, and are copied into the downloaded
   # standalone server's node_modules at runtime.
@@ -45,6 +46,10 @@ mac:
   icon: electron/resources/icon.icns
 win:
   artifactName: "${productName}-${version}-${arch}.${ext}"
+  # node-pty is shipped only to have it signed for macOS; see linkNativeModules()
+  # in electron/standalone-download-manager.ts.
+  files:
+    - "!node_modules/node-pty"
   # --- Azure Trusted Signing (uncomment when ready) ---
   # azureSignOptions:
   #   publisherName: "Charles Sebold"
@@ -64,6 +69,9 @@ nsis:
   shortcutName: Quilltap
 linux:
   artifactName: "${productName}-${version}-${arch}.${ext}"
+  # macOS only, as for win above
+  files:
+    - "!node_modules/node-pty"
   target:
     - target: AppImage
       arch:

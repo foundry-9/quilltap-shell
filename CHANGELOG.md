@@ -1,5 +1,13 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.13
+
+### Changes
+
+- **The terminals are readmitted to the club (macOS)**: Anyone opening a terminal in a chat was met with "Failed to spawn terminal", and a log insisting that a perfectly present file could not be found. The truth was a matter of etiquette. The signed application admits only such native libraries as bear its own signature, and the server's `node-pty` arrived with papers it had written for itself, whereupon macOS closed the door in its face. The shell now carries a `node-pty` of its own, signed along with everything else in the house, and installs it in the server's folder before each start, as it has long done for `sharp`, the canvas and the SQLite driver. The doorman's standards have not been relaxed. Servers already downloaded are put right at their next start. Windows and Linux, having no such doorman, keep the copy the server brought with it. ([#2](https://github.com/foundry-9/quilltap-shell/issues/2))
+
+- **The build checks that a terminal will open**: On macOS, `npm run electron:select-native` trims `node-pty` to the one platform wanted (sparing everyone some 58 MB of baggage, chiefly Windows debugging symbols) and opens a small terminal under Electron to be certain it can. The alignment guard now keeps the shell's `node-pty` in step with the version the server declares.
+
 ## 4.2.12
 
 ### Changes

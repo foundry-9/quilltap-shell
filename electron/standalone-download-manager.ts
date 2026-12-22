@@ -344,12 +344,26 @@ export class StandaloneDownloadManager {
     copyModule('@napi-rs/canvas', canvasDir, true);
     if (canvasDir) copyScopePackages(path.dirname(canvasDir), '@napi-rs', 'canvas-');
 
+    // On macOS, replace the server's node-pty with the shell's. The signed app
+    // runs with library validation on, so dyld refuses the npm package's ad-hoc
+    // signed pty.node; the copy shipped in the app bundle carries the app's own
+    // signature. The whole package is replaced so that no build/Release left by
+    // the server's build is found first. The copy drops the exec bit from
+    // spawn-helper; reconcileNodePtyHelper(), which runs next, restores it.
+    // Elsewhere the server's copy loads as it is, and is left alone.
+    if (process.platform === 'darwin') {
+      const nodePtyDir = this.resolveModuleDir('node-pty');
+      console.log(`[StandaloneDownloadManager] node-pty resolved to: ${nodePtyDir ?? 'null'}`);
+      copyModule('node-pty', nodePtyDir, true);
+      this.warnIfPrebuildMissing(standaloneNodeModules, 'node-pty', path.join(`${process.platform}-${process.arch}`, 'pty.node'));
+    }
+
     // Version checks can't tell whether injection actually landed (a silent
     // resolution failure is how 4.1.14 shipped a binary-less sharp), so
     // confirm each prebuilt binary is physically present in the cache.
     this.warnIfNativeBinaryMissing(standaloneNodeModules, '@img', 'sharp-');
     this.warnIfNativeBinaryMissing(standaloneNodeModules, '@napi-rs', 'canvas-');
-    this.warnIfDriverBinaryMissing(standaloneNodeModules);
+    this.warnIfPrebuildMissing(standaloneNodeModules, 'better-sqlite3', `${process.platform}-${process.arch}.node`);
   }
 
   /**
@@ -374,13 +388,13 @@ export class StandaloneDownloadManager {
   }
 
   /**
-   * Log a warning when the SQLite driver's prebuilt binary for this platform
-   * is absent from the standalone cache.
+   * Log a warning when `binary` (relative to the module's prebuilds folder) is
+   * absent from the standalone cache.
    */
-  private warnIfDriverBinaryMissing(nodeModulesDir: string): void {
-    const expected = path.join(nodeModulesDir, 'better-sqlite3', 'prebuilds', `${process.platform}-${process.arch}.node`);
+  private warnIfPrebuildMissing(nodeModulesDir: string, moduleName: string, binary: string): void {
+    const expected = path.join(nodeModulesDir, moduleName, 'prebuilds', binary);
     if (!fs.existsSync(expected)) {
-      console.warn(`[StandaloneDownloadManager] No native better-sqlite3 binary present after injection (expected ${expected})`);
+      console.warn(`[StandaloneDownloadManager] No native ${moduleName} binary present after injection (expected ${expected})`);
     }
   }
 
@@ -394,7 +408,8 @@ export class StandaloneDownloadManager {
    * does not always emit there — and a missing or non-executable helper yields
    * `posix_spawnp failed` when a PTY is spawned. Two failure modes are handled:
    *
-   *   (a) tar extraction drops the exec bit on the shipped `prebuilds/*` helpers;
+   *   (a) tar extraction, or the copy made by linkNativeModules() on macOS, drops
+   *       the exec bit on the `prebuilds/*` helpers;
    *   (b) `build/Release/spawn-helper` is absent beside `build/Release/pty.node`.
    *
    * The helper is a plain executable with no Node linkage, so it is ABI-
