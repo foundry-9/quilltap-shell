@@ -14,6 +14,16 @@ function appendServerLog(dataDir: string, line: string): void {
   appendRollingLog(path.join(dataDir, 'logs', SERVER_LOG_NAME), line, SERVER_LOG_LIMITS);
 }
 
+/**
+ * Where a locally built standalone tree may sit under the project root, in the
+ * order tried: server 5.0 stages it at `dist/standalone/`; 4.x left it at
+ * `.next/standalone/`.
+ */
+const LOCAL_STANDALONE_DIRS = [
+  path.join('dist', 'standalone'),
+  path.join('.next', 'standalone'),
+];
+
 /** Where the server to spawn was found */
 interface ResolvedServer {
   serverPath: string;
@@ -27,7 +37,9 @@ interface ResolvedServer {
  * - Respects the `QUILLTAP_STANDALONE_DIR` environment variable override
  * - Otherwise uses the given version folder of the standalone cache
  *   (downloaded from GitHub Releases)
- * - Falls back to a local `.next/standalone/server.js` for development/testing
+ * - Falls back to a local build under the project root for development/testing:
+ *   `dist/standalone/server.js` (server 5.0 and later), then
+ *   `.next/standalone/server.js` (server 4.x)
  */
 function resolveServer(cacheVersionDir: string): ResolvedServer {
   // Environment variable override
@@ -45,11 +57,13 @@ function resolveServer(cacheVersionDir: string): ResolvedServer {
     return { serverPath: cached, cacheVersionDir };
   }
 
-  // Local / CI testing — use the Next.js standalone output directly
+  // Local / CI testing — use a standalone tree built in place
   const projectRoot = path.join(__dirname, '..');
-  const local = path.join(projectRoot, '.next', 'standalone', 'server.js');
-  if (fs.existsSync(local)) {
-    return { serverPath: local, cacheVersionDir: null };
+  for (const localDir of LOCAL_STANDALONE_DIRS) {
+    const local = path.join(projectRoot, localDir, 'server.js');
+    if (fs.existsSync(local)) {
+      return { serverPath: local, cacheVersionDir: null };
+    }
   }
 
   throw new Error(

@@ -19,7 +19,7 @@ import { DockerManager } from './docker-manager';
 import { EmbeddedManager } from './embedded-manager';
 import { StandaloneDownloadManager } from './standalone-download-manager';
 import { clearInUse, markInUse, removeLegacyStandaloneCache } from './standalone-cache';
-import { HealthChecker } from './health-checker';
+import { HealthChecker, describeStartupStop } from './health-checker';
 import { SplashUpdate, DirectoryInfo, DirectorySizeInfo, RuntimeMode, WindowBounds, VersionOption, NavigationListing, NavigationListingItem, ShareResult } from './types';
 import { buildNavigationMenus, fetchNavigationListing } from './navigation-menu';
 import { AppSettings, loadSettings, saveSettings, saveWindowBounds, getWindowBounds, defaultNameForPath } from './settings';
@@ -646,7 +646,13 @@ async function showShareMenu(
       popupOptions.y = at.y;
     }
     new ShareMenu(prepared.item).popup(popupOptions);
-    console.log(`[Main] Share menu shown (${prepared.item.filePaths?.length ?? 0} file(s))`);
+    // Enough to tell, from shell.log, why a menu opened in the wrong place (issue #3)
+    console.log(
+      `[Main] Share menu shown (${prepared.item.filePaths?.length ?? 0} file(s)); ` +
+      `anchor=${JSON.stringify(prepared.anchor ?? null)} position=${JSON.stringify(position ?? null)} ` +
+      `at=${JSON.stringify(at ?? 'cursor')} zoom=${win.webContents.getZoomFactor()} ` +
+      `content=${JSON.stringify(win.getContentBounds())} fullScreen=${win.isFullScreen()} focused=${win.isFocused()}`,
+    );
     return { ok: true };
   } catch (err) {
     if (prepared) share.removeShareDir(prepared.dir);
@@ -945,6 +951,12 @@ async function devStartupSequence(): Promise<void> {
     return;
   }
 
+  const devStop = describeStartupStop(status);
+  if (devStop) {
+    sendSplashError(devStop, true);
+    return;
+  }
+
   sendSplashError(
     'Could not connect to dev server at localhost:3000. Is "npm run dev" running?',
     true
@@ -1000,6 +1012,12 @@ async function remoteStartupSequence(): Promise<void> {
     });
     mainWindow = createMainWindow();
     markStartupSuccess();
+    return;
+  }
+
+  const remoteStop = describeStartupStop(healthStatus);
+  if (remoteStop) {
+    sendSplashError(`${remoteStop}\n\nServer: ${url}`, true);
     return;
   }
 
@@ -1207,9 +1225,11 @@ async function dockerStartupSequence(dataDir: string): Promise<void> {
     markStartupSuccess();
   } else {
     const logs = await dockerManager.getLogs(20);
+    const stopDetail = describeStartupStop(healthStatus);
     sendSplashError(
-      `Server did not become healthy after ${healthStatus.attempts} attempts.` +
-      (healthStatus.error ? `\n\nLast error: ${healthStatus.error}` : '') +
+      (stopDetail ??
+        `Server did not become healthy after ${healthStatus.attempts} attempts.` +
+        (healthStatus.error ? `\n\nLast error: ${healthStatus.error}` : '')) +
       `\n\nRecent logs:\n${logs}`,
       true
     );
@@ -1461,7 +1481,8 @@ async function embeddedStartupSequence(dataDir: string): Promise<void> {
   } else {
     const errorDetail = serverFatalError
       ? `Server reported a fatal error:\n\n${serverFatalError}`
-      : `Server did not become healthy after ${healthStatus.attempts} attempts.` +
+      : describeStartupStop(healthStatus) ??
+        `Server did not become healthy after ${healthStatus.attempts} attempts.` +
         (healthStatus.error ? `\n\nLast error: ${healthStatus.error}` : '');
     const recentLines = embeddedManager.getRecentOutput(15);
     const recentText = recentLines.length > 0

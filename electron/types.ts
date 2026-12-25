@@ -93,11 +93,19 @@ export interface VersionOption {
 
 /** Health endpoint polling status */
 export interface HealthStatus {
-  status: 'healthy' | 'degraded' | 'unhealthy' | 'unreachable' | 'locked';
+  /**
+   * 'lock-conflict' and 'version-blocked' are the server's 409 answers: it is
+   * running, but start-up has stopped for good.
+   */
+  status: 'healthy' | 'degraded' | 'unhealthy' | 'unreachable' | 'locked' | 'lock-conflict' | 'version-blocked';
   attempts: number;
   error?: string;
   /** Present when status is 'locked' — the database key state */
   dbKeyState?: string;
+  /** The server's start-up phase, when it answered before start-up finished ('failed' is final) */
+  startupPhase?: string;
+  /** The server's own reason for a start-up that has stopped for good */
+  errorMessage?: string;
 }
 
 /** Log level for color-coding detail text on the splash screen */

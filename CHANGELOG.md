@@ -1,5 +1,17 @@
 # Quilltap Electron Shell Changelog
 
+## 4.2.14
+
+### Changes
+
+- **A server that has given up is taken at its word (Docker and Remote modes)**: From 5.0.1 the server answers its health check truthfully, which is to say that after a start-up has come to grief it reports itself unhealthy, names the phase as `failed` and, when it has one, gives the reason. The shell, hearing only "unhealthy", took this for a server still getting dressed and went on knocking: sixty times over two minutes in Docker mode, fifteen in Remote, after which it announced in Remote mode that the server could not be reached, when the server had been reached at the first knock and had explained itself at some length. The shell now stops at the first such answer and shows the server's own account of the matter on the splash screen, with the container's recent log beneath it in Docker mode and the address in Remote. The two other final answers, a data directory whose lock is held (or cannot be read) and data last kept by a newer version than the one now running, were being polled to the bitter end in just the same way, with every server to date, and are now treated likewise. A server that is merely still starting is waited for exactly as before. Direct mode, which already listened for the server's cries of distress in its log, gains the same wording for the occasions when the log says nothing. ([#5](https://github.com/foundry-9/quilltap-shell/issues/5))
+
+- **The development fallback learns the new address**: With neither a cached server nor a `QUILLTAP_STANDALONE_DIR` to go on, the shell would look for a locally built server at `.next/standalone/server.js`, an address at which server 5.0 no longer resides; its build is staged at `dist/standalone/`. The shell now calls there first and at the old address second, for the benefit of any 4.x build still in residence. Downloaded servers were never affected. ([#4](https://github.com/foundry-9/quilltap-shell/issues/4))
+
+- **The share menu's whereabouts are written down (macOS)**: The share menu has on occasion opened in the window's top-left corner instead of beneath the button that summoned it, and has so far declined to do so before witnesses. Each showing now records in `shell.log` the anchor the page sent, the point the shell chose, the zoom, the window's content bounds and whether it was full-screen, so that the next offence comes with evidence. Nothing about where the menu opens has been changed. ([#3](https://github.com/foundry-9/quilltap-shell/issues/3))
+
+- **The health check gets a test bench of its own**: `npm test` now puts the health checker before a small server that gives each answer in turn (failed, still starting, healthy, locked, the two refusals and plain gibberish) and confirms which of them end the wait and what is said afterwards.
+
 ## 4.2.13
 
 ### Changes
